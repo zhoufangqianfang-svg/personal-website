@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#fbfbfa" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>拾词 PickWord · 一张英文图，拾起每一个词</title>
+    <meta name="description" content="上传一张英文图片，拾词把它排成可以点读的句子：点句子朗读并看译文，点单词看音标、释义和用法。" />
+    <script>
+      // 首屏前恢复主题，避免深色模式闪白。
+      try {
+        var stored = localStorage.getItem('pickword.theme');
+        var theme =
+          stored === 'light' || stored === 'dark'
+            ? stored
+            : window.matchMedia('(prefers-color-scheme: dark)').matches
+              ? 'dark'
+              : 'light';
+        document.documentElement.dataset.theme = theme;
+        var meta = document.querySelector('meta[name="theme-color"]');
+        if (meta) meta.setAttribute('content', theme === 'dark' ? '#0c0e12' : '#fbfbfa');
+      } catch (error) {
+        /* noop */
+      }
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

@@ -3,8 +3,8 @@ node_modules/
 .pnpm-store/
 
 # 构建产物
-/dist/
-/.vercel/
+/pickword/dist/
+/pickword/.vercel/
 
 # 环境变量与密钥
 .env
@@ -13,12 +13,12 @@ node_modules/
 *.local
 
 # 体积大、可重新生成的数据与缓存
-/data/
-tts-cache/
-eng.traineddata
+/pickword/data/
+/pickword/tts-cache/
+/pickword/eng.traineddata
 
 # 本机测试产物与临时文件
-/shots/
+/pickword/shots/
 /tmp-edge-*/
 /tools/
 *.log

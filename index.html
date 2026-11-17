@@ -1,32 +1,89 @@
 <!doctype html>
-<html lang="zh-CN" data-theme="light">
+<html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="theme-color" content="#fbfbfa" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <title>拾词 PickWord · 一张英文图，拾起每一个词</title>
-    <meta name="description" content="上传一张英文图片，拾词把它排成可以点读的句子：点句子朗读并看译文，点单词看音标、释义和用法。" />
-    <script>
-      // 首屏前恢复主题，避免深色模式闪白。
-      try {
-        var stored = localStorage.getItem('pickword.theme');
-        var theme =
-          stored === 'light' || stored === 'dark'
-            ? stored
-            : window.matchMedia('(prefers-color-scheme: dark)').matches
-              ? 'dark'
-              : 'light';
-        document.documentElement.dataset.theme = theme;
-        var meta = document.querySelector('meta[name="theme-color"]');
-        if (meta) meta.setAttribute('content', theme === 'dark' ? '#0c0e12' : '#fbfbfa');
-      } catch (error) {
-        /* noop */
-      }
-    </script>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>方千方的开发小站 · onlyme</title>
+    <meta name="description" content="方千方的开发小站：拾词 PickWord 等小工具与实验。" />
+    <meta name="theme-color" content="#fff8ec" />
+    <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="./style.css" />
   </head>
   <body>
-    <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
+    <div class="bg-decor" aria-hidden="true">
+      <span class="blob blob-coral"></span>
+      <span class="blob blob-mint"></span>
+      <span class="blob blob-sky"></span>
+      <span class="spark spark-1">✦</span>
+      <span class="spark spark-2">✧</span>
+    </div>
+
+    <header class="site-head">
+      <a class="logo" href="./">
+        onlyme<span>.net.cn</span>
+      </a>
+      <div class="head-right">
+        <span class="badge">个人小站</span>
+        <button id="theme-toggle" class="theme-toggle" type="button" aria-label="切换深浅色">🌙</button>
+      </div>
+    </header>
+
+    <main>
+      <section class="hero">
+        <div class="hero-copy">
+          <p class="eyebrow">HELLO 👋</p>
+          <h1>方千方的<span class="mark">开发小站</span></h1>
+          <p class="lede">做点有用的小工具，也放点好玩的东西。</p>
+        </div>
+        <div class="hero-doodle" aria-hidden="true">
+          <div class="note">
+            <span class="note-emoji">✍️</span>
+            <span>今天也在<br />写点小东西</span>
+          </div>
+          <span class="doodle-star">✦</span>
+        </div>
+      </section>
+
+      <section class="projects" aria-label="项目">
+        <article class="card card-live">
+          <div class="card-top">
+            <span class="icon icon-coral">📖</span>
+            <span class="pill pill-live">已上线</span>
+          </div>
+          <h2>拾词 <span class="en">PickWord</span></h2>
+          <p class="desc">拍一张英文图片，点单词就能读、能查、能翻译。</p>
+          <ul class="tags">
+            <li>英语学习</li>
+            <li>OCR</li>
+            <li>朗读</li>
+          </ul>
+          <a class="go" href="https://pickword.onlyme.net.cn/">去看看 <span aria-hidden="true">→</span></a>
+        </article>
+
+        <article class="card card-soon">
+          <div class="card-top">
+            <span class="icon icon-lilac">🎮</span>
+            <span class="pill pill-soon">开发中</span>
+          </div>
+          <h2>游戏 <span class="en">Game</span></h2>
+          <p class="desc">一个还在做的小游戏，做好就放上来。</p>
+          <ul class="tags">
+            <li>Canvas</li>
+            <li>实验</li>
+          </ul>
+          <span class="go go-disabled">敬请期待</span>
+        </article>
+      </section>
+    </main>
+
+    <footer class="site-foot">
+      <p>
+        © 2026 方千方
+        <span class="dot">·</span>
+        <a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">湘ICP备2026054025号</a>
+      </p>
+    </footer>
+
+    <script src="./main.js"></script>
   </body>
 </html>
