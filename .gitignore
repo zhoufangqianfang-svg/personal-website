@@ -1,0 +1,30 @@
+# 依赖
+node_modules/
+.pnpm-store/
+
+# 构建产物
+/dist/
+/.vercel/
+
+# 环境变量与密钥
+.env
+.env.*
+!.env.example
+*.local
+
+# 体积大、可重新生成的数据与缓存
+/data/
+tts-cache/
+eng.traineddata
+
+# 本机测试产物与临时文件
+/shots/
+/tmp-edge-*/
+/tools/
+*.log
+*.zip
+*.tar.gz
+
+# 系统文件
+.DS_Store
+Thumbs.db
