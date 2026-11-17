@@ -12,7 +12,8 @@ var ENV_KEYS = [
   "ALIYUN_ACCESS_KEY_ID",
   "ALIYUN_ACCESS_KEY_SECRET",
   "ALIYUN_NLS_REGION",
-  "DASHSCOPE_API_KEY"
+  "DASHSCOPE_API_KEY",
+  "DASHSCOPE_WORKSPACE_ID"
 ];
 function loadEnvFile() {
   if (!fs.existsSync(ENV_PATH)) return;
@@ -41,33 +42,17 @@ function readEnvValues() {
 function region() {
   return process.env.ALIYUN_NLS_REGION || "cn-shanghai";
 }
-function voice() {
-  return process.env.ALIYUN_TTS_VOICE || "xiaoyun";
-}
-function dashscopeVoice() {
-  return process.env.DASHSCOPE_VOICE || "Serena";
-}
-var DASHSCOPE_VOICES = /* @__PURE__ */ new Set([
-  "Cherry",
-  "Serena",
-  "Ethan",
-  "Chelsie",
-  "Momo",
-  "Vivian",
-  "Moon",
-  "Maia",
-  "Kai",
-  "Nofish",
-  "Bella"
-]);
-function normalizeVoice(name) {
-  const value = name.trim();
-  return DASHSCOPE_VOICES.has(value) ? value : dashscopeVoice();
-}
+var ACCENT_VOICES = {
+  dashscope: { us: "Annie_v3.1", uk: "Emily_v3.1" },
+  nls: { us: "annie", uk: "olivia" }
+};
 function dashscopeKey() {
   if (process.env.DASHSCOPE_API_KEY) return process.env.DASHSCOPE_API_KEY;
   const appkey = process.env.ALIYUN_NLS_APPKEY ?? "";
   return appkey.startsWith("sk-") ? appkey : "";
+}
+function dashscopeWorkspaceId() {
+  return process.env.DASHSCOPE_WORKSPACE_ID ?? "";
 }
 function nlsConfigured() {
   const appkey = process.env.ALIYUN_NLS_APPKEY ?? "";
@@ -83,6 +68,11 @@ function provider() {
 function configured() {
   return provider() !== null;
 }
+function ttsConfigured() {
+  const current = provider();
+  if (current === "dashscope") return Boolean(dashscopeWorkspaceId());
+  return current === "nls";
+}
 function describeError(error) {
   const err = error;
   const cause = err.cause?.code || err.cause?.message;
@@ -92,9 +82,9 @@ function configPayload() {
   return {
     available: true,
     configured: configured(),
+    ttsConfigured: ttsConfigured(),
     provider: provider(),
-    region: region(),
-    voice: provider() === "nls" ? voice() : dashscopeVoice()
+    region: region()
   };
 }
 function json(res, status, body) {
@@ -204,11 +194,9 @@ async function synthesize(text, voiceName) {
   return Buffer.concat(buffers);
 }
 async function synthesizeDashscope(text, apiKey, voiceName) {
-  if (text.length > 600) {
-    throw new Error("\u8FD9\u6BB5\u6587\u5B57\u8D85\u8FC7 600 \u5B57\u7B26\uFF0C\u5148\u62C6\u6210\u77ED\u53E5\u518D\u8BFB");
-  }
+  const workspaceId = dashscopeWorkspaceId();
   const response = await fetch(
-    "https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation",
+    `https://${workspaceId}.cn-beijing.maas.aliyuncs.com/api/v1/services/audio/tts/SpeechSynthesizer`,
     {
       method: "POST",
       headers: {
@@ -216,11 +204,15 @@ async function synthesizeDashscope(text, apiKey, voiceName) {
         "Content-Type": "application/json"
       },
       body: JSON.stringify({
-        model: "qwen3-tts-flash",
+        model: "qwen-audio-3.1-tts-plus",
         input: {
           text,
-          voice: normalizeVoice(voiceName),
-          language_type: "English"
+          voice: voiceName,
+          format: "wav",
+          sample_rate: 24e3,
+          rate: 0.92,
+          language_hints: ["en"],
+          seed: 0
         }
       })
     }
@@ -238,15 +230,15 @@ async function synthesizeDashscope(text, apiKey, voiceName) {
   }
   throw new Error("\u8BED\u97F3\u5408\u6210\u6210\u529F\uFF0C\u4F46\u6CA1\u6709\u8FD4\u56DE\u97F3\u9891");
 }
-async function synthesizeAny(text, voiceName) {
+async function synthesizeAny(text, accent) {
   const key = dashscopeKey();
   if (key) {
     return {
-      buffer: await synthesizeDashscope(text, key, voiceName),
+      buffer: await synthesizeDashscope(text, key, ACCENT_VOICES.dashscope[accent]),
       contentType: "audio/wav"
     };
   }
-  return { buffer: await synthesize(text, voiceName), contentType: "audio/mpeg" };
+  return { buffer: await synthesize(text, ACCENT_VOICES.nls[accent]), contentType: "audio/mpeg" };
 }
 var ttsCache = /* @__PURE__ */ new Map();
 var ttsCacheBytes = 0;
@@ -402,6 +394,7 @@ async function handleApi(req, res) {
       const appkey = String(body.appkey ?? "").trim();
       const accessKeyId = String(body.accessKeyId ?? "").trim();
       const accessKeySecret = String(body.accessKeySecret ?? "").trim();
+      const workspaceId = String(body.workspaceId ?? "").trim();
       const regionValue = String(body.region ?? "").trim() || "cn-shanghai";
       const isDashscope = appkey.startsWith("sk-");
       if (!appkey) {
@@ -410,6 +403,10 @@ async function handleApi(req, res) {
       }
       if (!isDashscope && (!accessKeyId || !accessKeySecret)) {
         json(res, 400, { error: "\u8D70\u667A\u80FD\u8BED\u97F3\u4EA4\u4E92\u65F6\uFF0CAccessKey ID \u548C Secret \u90FD\u8981\u586B" });
+        return true;
+      }
+      if (isDashscope && !/^[A-Za-z0-9_-]+$/.test(workspaceId)) {
+        json(res, 400, { error: "\u4F7F\u7528\u6807\u51C6\u7F8E\u97F3\u548C\u82F1\u97F3\u9700\u8981\u586B\u5199\u767E\u70BC\u4E1A\u52A1\u7A7A\u95F4 ID" });
         return true;
       }
       if (!isDashscope && !/^cn-[a-z]+$/.test(regionValue)) {
@@ -423,6 +420,7 @@ async function handleApi(req, res) {
       };
       if (isDashscope) {
         next.DASHSCOPE_API_KEY = appkey;
+        next.DASHSCOPE_WORKSPACE_ID = workspaceId;
         delete next.ALIYUN_NLS_APPKEY;
         delete next.ALIYUN_ACCESS_KEY_ID;
         delete next.ALIYUN_ACCESS_KEY_SECRET;
@@ -431,6 +429,7 @@ async function handleApi(req, res) {
         next.ALIYUN_ACCESS_KEY_ID = accessKeyId;
         next.ALIYUN_ACCESS_KEY_SECRET = accessKeySecret;
         delete next.DASHSCOPE_API_KEY;
+        delete next.DASHSCOPE_WORKSPACE_ID;
       }
       const content = Object.entries(next).map(([key, value]) => `${key}=${value}`).join("\n");
       fs.writeFileSync(ENV_PATH, `${content}
@@ -479,15 +478,14 @@ async function handleApi(req, res) {
       json(res, 429, { error: "\u4ECA\u5929\u7684\u6717\u8BFB\u989D\u5EA6\u7528\u5B8C\u4E86\uFF0C\u660E\u5929\u518D\u8BD5" });
       return true;
     }
-    if (!configured()) {
+    if (!ttsConfigured()) {
       json(res, 503, { error: "\u8FD8\u6CA1\u6709\u914D\u7F6E\u963F\u91CC\u4E91\u8BED\u97F3\u5408\u6210" });
       return true;
     }
     try {
       const body = await readJson(req);
       const text = String(body.text ?? "").trim();
-      const requested = String(body.voice ?? "").trim();
-      const voiceName = provider() === "dashscope" ? requested ? normalizeVoice(requested) : dashscopeVoice() : requested || voice();
+      const accent = body.accent === "uk" ? "uk" : "us";
       if (!text) {
         json(res, 400, { error: "\u6CA1\u6709\u8981\u6717\u8BFB\u7684\u6587\u5B57" });
         return true;
@@ -496,13 +494,14 @@ async function handleApi(req, res) {
         json(res, 400, { error: "\u4E00\u6B21\u6700\u591A\u6717\u8BFB 1200 \u4E2A\u5B57\u7B26" });
         return true;
       }
+      const voiceName = provider() === "dashscope" ? ACCENT_VOICES.dashscope[accent] : ACCENT_VOICES.nls[accent];
       const cacheKey = `${voiceName}\0${text}`;
       let audio = ttsCache.get(cacheKey) ?? readDiskTts(voiceName, text);
       if (audio) {
         ttsCache.delete(cacheKey);
         ttsCache.set(cacheKey, audio);
       } else {
-        audio = await synthesizeAny(text, voiceName);
+        audio = await synthesizeAny(text, accent);
         rememberTts(cacheKey, audio);
         writeDiskTts(voiceName, text, audio);
       }

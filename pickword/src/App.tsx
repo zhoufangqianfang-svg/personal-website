@@ -15,12 +15,6 @@ import { recognizeImage, type OcrProgress } from './lib/ocr';
 import { onVoicesChanged, primeVoices, speak, speechSupported, stopSpeech } from './lib/speech';
 import { tokenize } from './lib/text';
 import { translateText } from './lib/translate';
-import {
-  DEFAULT_VOICE,
-  getStoredVoice,
-  isKnownVoice,
-  storeVoice,
-} from './lib/voice';
 import type { Accent, Sentence, Theme, Token, UploadedImage, WordSelection } from './types';
 
 type View = 'home' | 'scan' | 'read';
@@ -53,7 +47,6 @@ export default function App() {
   const [accent, setAccent] = useState<Accent>(() =>
     localStorage.getItem('pickword.accent') === 'uk' ? 'uk' : 'us',
   );
-  const [voice, setVoice] = useState<string>(() => getStoredVoice() ?? DEFAULT_VOICE);
 
   const [sentences, setSentences] = useState<Sentence[]>(PASSAGE);
   const [image, setImage] = useState<UploadedImage | null>(null);
@@ -99,12 +92,6 @@ export default function App() {
   useEffect(() => {
     localStorage.setItem('pickword.accent', accent);
   }, [accent]);
-
-  useEffect(() => {
-    if (!serverConfig) return;
-    if (getStoredVoice()) return;
-    if (isKnownVoice(serverConfig.voice)) setVoice(serverConfig.voice);
-  }, [serverConfig]);
 
   useEffect(() => {
     primeVoices();
@@ -166,7 +153,7 @@ export default function App() {
     notify('这台设备没有可用的朗读语音，第二版会接入云端朗读');
   }, [notify]);
 
-  const cloudReady = serverConfig?.configured === true;
+  const cloudReady = serverConfig?.ttsConfigured === true;
   const translationReady = serverConfig?.provider === 'dashscope';
 
   const ensureTranslation = async (sentence: Sentence) => {
@@ -209,7 +196,7 @@ export default function App() {
 
       if (cloudReady) {
         speakCloud(word, {
-          voice,
+          accent,
           onError: (message) =>
             notify(message ? `朗读失败：${message}` : '朗读失败，请检查网络后再试'),
         });
@@ -217,7 +204,7 @@ export default function App() {
       }
       browserSpeakWord(word);
     },
-    [browserSpeakWord, cloudReady, notify, serverConfig?.voice],
+    [accent, browserSpeakWord, cloudReady, notify],
   );
 
   const resetReader = () => {
@@ -344,7 +331,7 @@ export default function App() {
 
     if (cloudReady) {
       speakCloud(sentence.en, {
-        voice,
+        accent,
         tokens,
         onWord: (index) => {
           if (speakingRef.current !== sentence.id) return;
@@ -384,12 +371,12 @@ export default function App() {
 
   const handleTestVoice = () => {
     if (!cloudReady) {
-      notify('先把 Key 保存好，再试听');
+      notify('先保存完整的语音配置，再试听');
       return;
     }
     unlockAudio();
     speakCloud('Hello! Welcome to PickWord.', {
-      voice,
+      accent,
       onError: (message) => notify(message ? `试听失败：${message}` : '试听失败'),
     });
   };
@@ -400,21 +387,6 @@ export default function App() {
     setSettingsOpen(true);
   };
 
-  const changeVoice = (next: string) => {
-    if (!isKnownVoice(next) || next === voice) return;
-    setVoice(next);
-    storeVoice(next);
-    if (!cloudReady) {
-      notify('音色已切换，配置云端朗读后生效');
-      return;
-    }
-    unlockAudio();
-    speakCloud('Hello! This is how I will read to you.', {
-      voice: next,
-      onError: (message) => notify(message ? `试听失败：${message}` : '试听失败'),
-    });
-  };
-
   const canConfigure =
     Boolean(serverConfig) && ['localhost', '127.0.0.1'].includes(window.location.hostname);
 
@@ -423,10 +395,8 @@ export default function App() {
       <Header
         theme={theme}
         accent={accent}
-        voice={voice}
         onToggleTheme={() => setTheme((value) => (value === 'dark' ? 'light' : 'dark'))}
         onChangeAccent={setAccent}
-        onChangeVoice={changeVoice}
         onUpload={openPicker}
         onHome={() => setView('home')}
         onOpenSettings={canConfigure ? openSettings : undefined}

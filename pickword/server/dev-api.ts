@@ -12,6 +12,7 @@ const ENV_KEYS = [
   'ALIYUN_ACCESS_KEY_SECRET',
   'ALIYUN_NLS_REGION',
   'DASHSCOPE_API_KEY',
+  'DASHSCOPE_WORKSPACE_ID',
 ] as const;
 
 type EnvKey = (typeof ENV_KEYS)[number];
@@ -50,42 +51,21 @@ function region(): string {
   return process.env.ALIYUN_NLS_REGION || 'cn-shanghai';
 }
 
-function voice(): string {
-  return process.env.ALIYUN_TTS_VOICE || 'xiaoyun';
-}
+type Accent = 'us' | 'uk';
 
-function dashscopeVoice(): string {
-  return process.env.DASHSCOPE_VOICE || 'Serena';
-}
-
-/** qwen3-tts-flash 支持的英文音色。 */
-const DASHSCOPE_VOICES = new Set([
-  'Cherry',
-  'Serena',
-  'Ethan',
-  'Chelsie',
-  'Momo',
-  'Vivian',
-  'Moon',
-  'Maia',
-  'Kai',
-  'Nofish',
-  'Bella',
-]);
-
-/**
- * 只接受真实存在的音色；旧页面缓存里可能还带着 xiaoyun 之类的旧值，
- * 直接传给 DashScope 会 400，这里统一回落到默认音色。
- */
-function normalizeVoice(name: string): string {
-  const value = name.trim();
-  return DASHSCOPE_VOICES.has(value) ? value : dashscopeVoice();
-}
+const ACCENT_VOICES = {
+  dashscope: { us: 'Annie_v3.1', uk: 'Emily_v3.1' },
+  nls: { us: 'annie', uk: 'olivia' },
+} as const;
 
 function dashscopeKey(): string {
   if (process.env.DASHSCOPE_API_KEY) return process.env.DASHSCOPE_API_KEY;
   const appkey = process.env.ALIYUN_NLS_APPKEY ?? '';
   return appkey.startsWith('sk-') ? appkey : '';
+}
+
+function dashscopeWorkspaceId(): string {
+  return process.env.DASHSCOPE_WORKSPACE_ID ?? '';
 }
 
 function nlsConfigured(): boolean {
@@ -108,6 +88,12 @@ function configured(): boolean {
   return provider() !== null;
 }
 
+function ttsConfigured(): boolean {
+  const current = provider();
+  if (current === 'dashscope') return Boolean(dashscopeWorkspaceId());
+  return current === 'nls';
+}
+
 function describeError(error: unknown): string {
   const err = error as Error & { cause?: { code?: string; message?: string } };
   const cause = err.cause?.code || err.cause?.message;
@@ -119,9 +105,9 @@ function configPayload() {
   return {
     available: true,
     configured: configured(),
+    ttsConfigured: ttsConfigured(),
     provider: provider(),
     region: region(),
-    voice: provider() === 'nls' ? voice() : dashscopeVoice(),
   };
 }
 
@@ -262,12 +248,9 @@ async function synthesize(text: string, voiceName: string): Promise<Buffer> {
 }
 
 async function synthesizeDashscope(text: string, apiKey: string, voiceName: string): Promise<Buffer> {
-  if (text.length > 600) {
-    throw new Error('这段文字超过 600 字符，先拆成短句再读');
-  }
-
+  const workspaceId = dashscopeWorkspaceId();
   const response = await fetch(
-    'https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation',
+    `https://${workspaceId}.cn-beijing.maas.aliyuncs.com/api/v1/services/audio/tts/SpeechSynthesizer`,
     {
       method: 'POST',
       headers: {
@@ -275,11 +258,15 @@ async function synthesizeDashscope(text: string, apiKey: string, voiceName: stri
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        model: 'qwen3-tts-flash',
+        model: 'qwen-audio-3.1-tts-plus',
         input: {
           text,
-          voice: normalizeVoice(voiceName),
-          language_type: 'English',
+          voice: voiceName,
+          format: 'wav',
+          sample_rate: 24000,
+          rate: 0.92,
+          language_hints: ['en'],
+          seed: 0,
         },
       }),
     },
@@ -308,21 +295,21 @@ async function synthesizeDashscope(text: string, apiKey: string, voiceName: stri
 
 async function synthesizeAny(
   text: string,
-  voiceName: string,
+  accent: Accent,
 ): Promise<{ buffer: Buffer; contentType: string }> {
   const key = dashscopeKey();
   if (key) {
     return {
-      buffer: await synthesizeDashscope(text, key, voiceName),
+      buffer: await synthesizeDashscope(text, key, ACCENT_VOICES.dashscope[accent]),
       contentType: 'audio/wav',
     };
   }
-  return { buffer: await synthesize(text, voiceName), contentType: 'audio/mpeg' };
+  return { buffer: await synthesize(text, ACCENT_VOICES.nls[accent]), contentType: 'audio/mpeg' };
 }
 
 /**
- * 同一段文字 + 同一个音色只合成一次。
- * qwen3-tts-flash 是生成式模型，同一句话两次生成会有细微差别，
+ * 同一段文字 + 同一种口音只合成一次。
+ * Qwen-Audio-TTS 是生成式模型，同一句话两次生成会有细微差别，
  * 缓存后重复点击听到的就是同一段音频。
  */
 const ttsCache = new Map<string, { buffer: Buffer; contentType: string }>();
@@ -518,6 +505,7 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse): Prom
       const appkey = String(body.appkey ?? '').trim();
       const accessKeyId = String(body.accessKeyId ?? '').trim();
       const accessKeySecret = String(body.accessKeySecret ?? '').trim();
+      const workspaceId = String(body.workspaceId ?? '').trim();
       const regionValue = String(body.region ?? '').trim() || 'cn-shanghai';
       const isDashscope = appkey.startsWith('sk-');
 
@@ -527,6 +515,10 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse): Prom
       }
       if (!isDashscope && (!accessKeyId || !accessKeySecret)) {
         json(res, 400, { error: '走智能语音交互时，AccessKey ID 和 Secret 都要填' });
+        return true;
+      }
+      if (isDashscope && !/^[A-Za-z0-9_-]+$/.test(workspaceId)) {
+        json(res, 400, { error: '使用标准美音和英音需要填写百炼业务空间 ID' });
         return true;
       }
       if (!isDashscope && !/^cn-[a-z]+$/.test(regionValue)) {
@@ -541,6 +533,7 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse): Prom
       };
       if (isDashscope) {
         next.DASHSCOPE_API_KEY = appkey;
+        next.DASHSCOPE_WORKSPACE_ID = workspaceId;
         delete next.ALIYUN_NLS_APPKEY;
         delete next.ALIYUN_ACCESS_KEY_ID;
         delete next.ALIYUN_ACCESS_KEY_SECRET;
@@ -549,6 +542,7 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse): Prom
         next.ALIYUN_ACCESS_KEY_ID = accessKeyId;
         next.ALIYUN_ACCESS_KEY_SECRET = accessKeySecret;
         delete next.DASHSCOPE_API_KEY;
+        delete next.DASHSCOPE_WORKSPACE_ID;
       }
       const content = Object.entries(next)
         .map(([key, value]) => `${key}=${value}`)
@@ -604,20 +598,14 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse): Prom
       json(res, 429, { error: '今天的朗读额度用完了，明天再试' });
       return true;
     }
-    if (!configured()) {
+    if (!ttsConfigured()) {
       json(res, 503, { error: '还没有配置阿里云语音合成' });
       return true;
     }
     try {
       const body = await readJson(req);
       const text = String(body.text ?? '').trim();
-      const requested = String(body.voice ?? '').trim();
-      const voiceName =
-        provider() === 'dashscope'
-          ? requested
-            ? normalizeVoice(requested)
-            : dashscopeVoice()
-          : requested || voice();
+      const accent: Accent = body.accent === 'uk' ? 'uk' : 'us';
       if (!text) {
         json(res, 400, { error: '没有要朗读的文字' });
         return true;
@@ -627,6 +615,8 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse): Prom
         return true;
       }
 
+      const voiceName =
+        provider() === 'dashscope' ? ACCENT_VOICES.dashscope[accent] : ACCENT_VOICES.nls[accent];
       const cacheKey = `${voiceName}\u0000${text}`;
       let audio = ttsCache.get(cacheKey) ?? readDiskTts(voiceName, text);
       if (audio) {
@@ -634,7 +624,7 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse): Prom
         ttsCache.delete(cacheKey);
         ttsCache.set(cacheKey, audio);
       } else {
-        audio = await synthesizeAny(text, voiceName);
+        audio = await synthesizeAny(text, accent);
         rememberTts(cacheKey, audio);
         writeDiskTts(voiceName, text, audio);
       }

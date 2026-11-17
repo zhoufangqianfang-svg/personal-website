@@ -1,14 +1,11 @@
 import type { Accent, Theme } from '../types';
-import { VOICES } from '../lib/voice';
 import { IconMoon, IconSettings, IconSun, IconUpload } from './icons';
 
 interface HeaderProps {
   theme: Theme;
   accent: Accent;
-  voice: string;
   onToggleTheme: () => void;
   onChangeAccent: (accent: Accent) => void;
-  onChangeVoice: (voice: string) => void;
   onUpload: () => void;
   onHome: () => void;
   onOpenSettings?: () => void;
@@ -17,10 +14,8 @@ interface HeaderProps {
 export function Header({
   theme,
   accent,
-  voice,
   onToggleTheme,
   onChangeAccent,
-  onChangeVoice,
   onUpload,
   onHome,
   onOpenSettings,
@@ -51,28 +46,13 @@ export function Header({
         </div>
 
         <div className="topbar-actions">
-          <label className="voice-pick">
-            <span className="voice-pick-label">音色</span>
-            <select
-              value={voice}
-              onChange={(event) => onChangeVoice(event.target.value)}
-              aria-label="朗读音色"
-              title="朗读音色（切换后会试听一句）"
-            >
-              {VOICES.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.label} · {item.hint}
-                </option>
-              ))}
-            </select>
-          </label>
-
           <div className="accent-switch" role="group" aria-label="发音口音">
             <button
               type="button"
               className={accent === 'us' ? 'on' : ''}
               aria-pressed={accent === 'us'}
               onClick={() => onChangeAccent('us')}
+              title="标准美音 · Annie"
             >
               美音
             </button>
@@ -81,6 +61,7 @@ export function Header({
               className={accent === 'uk' ? 'on' : ''}
               aria-pressed={accent === 'uk'}
               onClick={() => onChangeAccent('uk')}
+              title="标准英音 · Emily"
             >
               英音
             </button>

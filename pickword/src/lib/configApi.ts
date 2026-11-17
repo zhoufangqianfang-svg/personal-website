@@ -1,9 +1,9 @@
 export interface ServerConfig {
   available: boolean;
   configured: boolean;
+  ttsConfigured: boolean;
   provider: 'dashscope' | 'nls' | null;
   region: string;
-  voice: string;
 }
 
 export async function getServerConfig(): Promise<ServerConfig | null> {
@@ -20,6 +20,7 @@ export interface SaveConfigValues {
   appkey: string;
   accessKeyId: string;
   accessKeySecret: string;
+  workspaceId: string;
   region?: string;
 }
 

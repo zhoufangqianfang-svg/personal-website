@@ -1,4 +1,4 @@
-import type { Token } from '../types';
+import type { Accent, Token } from '../types';
 
 /** 80 帧的静音 WAV，用于首次点击时解锁音频播放。 */
 const SILENT_WAV =
@@ -7,16 +7,17 @@ const SILENT_WAV =
 let audio: HTMLAudioElement | null = null;
 let unlocked = false;
 const timers = new Set<number>();
+let playbackGeneration = 0;
 
 /**
- * 同一段文字 + 同一个音色只请求一次，之后直接复用这段音频。
+ * 同一段文字 + 同一种口音只请求一次，之后直接复用这段音频。
  * 生成式 TTS 每次合成的细节会有差别，缓存后重复点击听到的完全一致。
  */
 const audioCache = new Map<string, string>();
 const CACHE_LIMIT = 200;
 
-function cacheKey(text: string, voice?: string) {
-  return `${voice ?? ''}\u0000${text}`;
+function cacheKey(text: string, accent: Accent) {
+  return `${accent}\u0000${text}`;
 }
 
 function rememberAudio(key: string, url: string) {
@@ -61,6 +62,7 @@ export async function unlockAudio(): Promise<void> {
 }
 
 export function stopCloudSpeech() {
+  playbackGeneration += 1;
   clearTimers();
   if (!audio) return;
   audio.pause();
@@ -69,7 +71,7 @@ export function stopCloudSpeech() {
 }
 
 interface CloudOptions {
-  voice?: string;
+  accent: Accent;
   tokens?: Token[];
   onWord?: (index: number | null) => void;
   onEnd?: () => void;
@@ -78,8 +80,8 @@ interface CloudOptions {
 
 const pendingAudio = new Map<string, Promise<string>>();
 
-async function resolveAudioUrl(text: string, voice?: string): Promise<string> {
-  const key = cacheKey(text, voice);
+async function resolveAudioUrl(text: string, accent: Accent): Promise<string> {
+  const key = cacheKey(text, accent);
   const cached = audioCache.get(key);
   if (cached) return cached;
 
@@ -90,7 +92,7 @@ async function resolveAudioUrl(text: string, voice?: string): Promise<string> {
     const response = await fetch('/api/tts', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text, voice }),
+      body: JSON.stringify({ text, accent }),
     });
 
     if (!response.ok) {
@@ -117,11 +119,13 @@ async function resolveAudioUrl(text: string, voice?: string): Promise<string> {
  * 同一段文字会复用第一次合成的音频，保证每次点击听起来一致。
  * @returns 是否成功开始播放
  */
-export async function speakCloud(text: string, options: CloudOptions = {}): Promise<boolean> {
+export async function speakCloud(text: string, options: CloudOptions): Promise<boolean> {
   stopCloudSpeech();
+  const generation = playbackGeneration;
 
   try {
-    const url = await resolveAudioUrl(text, options.voice);
+    const url = await resolveAudioUrl(text, options.accent);
+    if (generation !== playbackGeneration) return false;
     const player = element();
 
     player.src = url;

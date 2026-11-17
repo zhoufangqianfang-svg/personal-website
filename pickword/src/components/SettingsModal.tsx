@@ -16,6 +16,7 @@ export function SettingsModal({ open, onClose, current, onSaved, onTest }: Setti
   const [appkey, setAppkey] = useState('');
   const [accessKeyId, setAccessKeyId] = useState('');
   const [accessKeySecret, setAccessKeySecret] = useState('');
+  const [workspaceId, setWorkspaceId] = useState('');
   const [region, setRegion] = useState(current?.region ?? 'cn-shanghai');
   const [status, setStatus] = useState<Status>(null);
   const [saving, setSaving] = useState(false);
@@ -26,13 +27,14 @@ export function SettingsModal({ open, onClose, current, onSaved, onTest }: Setti
     setAppkey('');
     setAccessKeyId('');
     setAccessKeySecret('');
+    setWorkspaceId('');
     setRegion(current?.region ?? 'cn-shanghai');
     setStatus(null);
   }, [open, current?.region]);
 
   const canSave =
     appkey.trim().length > 0 &&
-    (appkey.trim().startsWith('sk-') ||
+    ((appkey.trim().startsWith('sk-') && workspaceId.trim().length > 0) ||
       (accessKeyId.trim().length > 0 && accessKeySecret.trim().length > 0));
 
   const submit = async (event: React.FormEvent) => {
@@ -44,6 +46,7 @@ export function SettingsModal({ open, onClose, current, onSaved, onTest }: Setti
       appkey: appkey.trim(),
       accessKeyId: accessKeyId.trim(),
       accessKeySecret: accessKeySecret.trim(),
+      workspaceId: workspaceId.trim(),
       region,
     });
     setSaving(false);
@@ -53,6 +56,7 @@ export function SettingsModal({ open, onClose, current, onSaved, onTest }: Setti
       setAppkey('');
       setAccessKeyId('');
       setAccessKeySecret('');
+      setWorkspaceId('');
     } else {
       setStatus({ kind: 'error', text: result.error ?? '保存失败，检查一下三个值是否复制完整' });
     }
@@ -68,6 +72,7 @@ export function SettingsModal({ open, onClose, current, onSaved, onTest }: Setti
       setAppkey('');
       setAccessKeyId('');
       setAccessKeySecret('');
+      setWorkspaceId('');
       setStatus({ kind: 'ok', text: '已清除保存在这台电脑上的 Key。' });
     } else {
       setStatus({ kind: 'error', text: result.error ?? '清除失败' });
@@ -79,14 +84,16 @@ export function SettingsModal({ open, onClose, current, onSaved, onTest }: Setti
       <form className="settings" onSubmit={submit}>
         <h2>朗读设置</h2>
         <p className="settings-intro">
-          填入阿里云智能语音交互的 Key，朗读就由云端合成，手机自带浏览器也能出声。Key
+          填入阿里云语音服务配置，朗读就会使用标准美音或英音，手机自带浏览器也能出声。Key
           只保存在这台电脑上，<strong>网页任何地方都不会显示 Key 的内容</strong>。
         </p>
 
         {current?.configured && (
           <p className="settings-current">
             已配置（{current.provider === 'dashscope' ? '百炼 API Key' : '智能语音交互'}）。
-            要更换就重新填写并保存，要移除就点下方「清除」。
+            {current.ttsConfigured
+              ? '要更换就重新填写并保存，要移除就点下方「清除」。'
+              : '翻译可以使用，但标准口音朗读还缺少百炼业务空间 ID，请重新填写并保存。'}
           </p>
         )}
 
@@ -96,6 +103,17 @@ export function SettingsModal({ open, onClose, current, onSaved, onTest }: Setti
             value={appkey}
             onChange={(event) => setAppkey(event.target.value)}
             placeholder="智能语音交互的 AppKey，或 sk- 开头的百炼 API Key"
+            autoComplete="off"
+            spellCheck={false}
+          />
+        </label>
+
+        <label className="settings-field">
+          <span>百炼业务空间 ID</span>
+          <input
+            value={workspaceId}
+            onChange={(event) => setWorkspaceId(event.target.value)}
+            placeholder="使用 sk- API Key 时必填"
             autoComplete="off"
             spellCheck={false}
           />
@@ -153,8 +171,8 @@ export function SettingsModal({ open, onClose, current, onSaved, onTest }: Setti
             type="button"
             className="btn"
             onClick={onTest}
-            disabled={!current?.configured}
-            title={current?.configured ? '试听一句' : '先保存 Key 才能试听'}
+            disabled={!current?.ttsConfigured}
+            title={current?.ttsConfigured ? '试听一句' : '先保存完整语音配置才能试听'}
           >
             试听一句
           </button>
@@ -164,8 +182,8 @@ export function SettingsModal({ open, onClose, current, onSaved, onTest }: Setti
         </div>
 
         <p className="settings-hint">
-          只填 <code>sk-</code> 开头的百炼 API Key 也能用，下面两栏留空即可；走智能语音交互则
-          三项都填，权限选 AliyunNLSFullAccess。
+          使用百炼时填写 <code>sk-</code> API Key 和同地域的业务空间 ID；走智能语音交互则填写
+          AppKey、AccessKey ID 和 Secret，权限选 AliyunNLSFullAccess。
         </p>
       </form>
     </Modal>
