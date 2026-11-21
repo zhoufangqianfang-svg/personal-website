@@ -6,6 +6,7 @@ After=network.target
 Type=simple
 WorkingDirectory=/opt/pickword
 EnvironmentFile=/opt/pickword/.env
+Environment=DASHSCOPE_WORKSPACE_ID=ws-momadgn5z15rx97m
 ExecStart=/usr/local/bin/node /opt/pickword/server/api-server.mjs
 Restart=always
 RestartSec=3
