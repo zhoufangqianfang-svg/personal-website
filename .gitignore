@@ -16,6 +16,7 @@ node_modules/
 /pickword/data/
 /pickword/tts-cache/
 /pickword/eng.traineddata
+/study/data/
 
 # 本机测试产物与临时文件
 /pickword/shots/

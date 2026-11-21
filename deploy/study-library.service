@@ -1,0 +1,22 @@
+[Unit]
+Description=Onlyme study library
+After=network.target
+
+[Service]
+Type=simple
+User=study-library
+Group=study-library
+WorkingDirectory=/opt/study-library
+EnvironmentFile=/opt/study-library/.env
+ExecStart=/usr/local/bin/node /opt/study-library/server.mjs
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/study-library
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
