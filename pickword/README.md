@@ -108,7 +108,7 @@ shots/                  自检截图
 
 打开网站后点右上角的**设置图标**，两种方式二选一：
 
-- **推荐：百炼（DashScope）API Key**（`sk-` 开头）+ 同地域的业务空间 ID。使用 Qwen-Audio-3.1-TTS-Plus，美音为 Annie，英音为 Emily。
+- **推荐：百炼（DashScope）API Key**（`sk-` 开头）+ 同地域的业务空间 ID。使用 Qwen-Audio-3.1-TTS-Flash，美音为 Annie，英音为 Emily。
 - **智能语音交互**：填 AppKey + AccessKey ID + Secret，区域按项目选上海或北京，权限 `AliyunNLSFullAccess`。
 
 保存后点「试听一句」，成功就能在手机上听到。

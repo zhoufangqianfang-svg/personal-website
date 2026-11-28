@@ -258,7 +258,7 @@ async function synthesizeDashscope(text: string, apiKey: string, voiceName: stri
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        model: 'qwen-audio-3.1-tts-plus',
+        model: 'qwen-audio-3.1-tts-flash',
         input: {
           text,
           voice: voiceName,
