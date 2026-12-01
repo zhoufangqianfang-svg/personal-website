@@ -126,21 +126,23 @@ const POS_TOKENS = new Set([
 const HEADER_RE =
   /^(unit|lesson|module|chapter|part|section|vocabulary|word list|new words|key words|word bank|useful expressions|language points|words and expressions|notes?|exercises?|grammar|reading|self[- ]?check|appendix|contents?)\b/i;
 
-/** 丢掉音标、中文、词性标记、纯数字，只留下英文单词和标点。 */
-function cleanLine(raw: string): string {
+/** 丢掉音标、中文、词性标记；保留英文单词、数字和标点。 */
+export function cleanLine(raw: string): string {
   const line = raw
     .replace(/\/[^/\n]{1,48}\//g, ' ')
     .replace(/\[[^\]\n]{1,48}\]/g, ' ')
     .replace(/[\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]+/g, ' ');
 
+  const hasLetter = /[A-Za-z]/.test(line);
   const tokens = line
     .split(/\s+/)
     .filter(Boolean)
     .filter((token) => {
-      const core = token.replace(/^[^A-Za-z]+|[^A-Za-z]+$/g, '');
+      const core = token.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, '');
       if (!core) return false;
-      if (!/^[A-Za-z][A-Za-z'’\-]*$/.test(core)) return false;
-      if (/^\d+$/.test(core)) return false;
+      if (!/^[A-Za-z0-9][A-Za-z0-9'’\-.,%]*$/.test(core)) return false;
+      // 纯数字行多半是页码，丢掉；和英文同行的数字（年份、数量、价格）保留。
+      if (!/[A-Za-z]/.test(core) && !hasLetter) return false;
       if (POS_TOKENS.has(core.toLowerCase())) return false;
       return true;
     });
@@ -163,7 +165,7 @@ function isUsefulLine(cleaned: string): boolean {
  * OCR 会把音标和中文误认成 "ERER"、"BH"、"Vv." 这类字母垃圾。
  * 短句里出现这种词，基本可以判定是词汇表条目而不是正文。
  */
-function looksLikeNoise(line: string): boolean {
+export function looksLikeNoise(line: string): boolean {
   const tokens = line.split(/\s+/).filter(Boolean);
   const words = tokens.filter((token) => /[A-Za-z]/.test(token));
   const suspicious = words.filter((token) => {
@@ -172,7 +174,6 @@ function looksLikeNoise(line: string): boolean {
     if (/^[A-Z]{2,}$/.test(core)) return true;
     if (/^[A-Z][a-z]$/.test(core)) return true;
     if (/[a-z][A-Z]/.test(core)) return true;
-    if (/\d/.test(core)) return true;
     return false;
   });
 
