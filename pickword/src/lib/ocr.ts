@@ -1,5 +1,5 @@
 import * as Tesseract from 'tesseract.js';
-import type { Sentence } from '../types';
+import type { LineSegment, Sentence } from '../types';
 
 export interface OcrProgress {
   progress: number;
@@ -46,8 +46,8 @@ function getWorker(): Promise<Tesseract.Worker> {
 /** 把图片缩到合适尺寸，并做灰度 + 轻度对比度拉伸，提升识别率。 */
 async function prepareImage(file: File): Promise<HTMLCanvasElement> {
   const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
-  const maxWidth = 1700;
-  const maxHeight = 2300;
+  const maxWidth = 2000;
+  const maxHeight = 16000;
   const scale = Math.min(1, maxWidth / bitmap.width, maxHeight / bitmap.height);
   const width = Math.max(1, Math.round(bitmap.width * scale));
   const height = Math.max(1, Math.round(bitmap.height * scale));
@@ -88,21 +88,6 @@ async function prepareImage(file: File): Promise<HTMLCanvasElement> {
   return canvas;
 }
 
-function joinLines(lines: string[]): string {
-  let result = '';
-  for (const line of lines) {
-    if (!line) continue;
-    if (!result) {
-      result = line;
-    } else if (/-$/.test(result) && /^[a-z]/.test(line)) {
-      result = result.slice(0, -1) + line;
-    } else {
-      result += ` ${line}`;
-    }
-  }
-  return result.trim();
-}
-
 const POS_TOKENS = new Set([
   'n',
   'v',
@@ -140,7 +125,7 @@ export function cleanLine(raw: string): string {
     .filter((token) => {
       const core = token.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, '');
       if (!core) return false;
-      if (!/^[A-Za-z0-9][A-Za-z0-9'’\-.,%]*$/.test(core)) return false;
+      if (!/^[A-Za-z0-9][A-Za-z0-9'’\-.,%:/]*$/.test(core)) return false;
       // 纯数字行多半是页码，丢掉；和英文同行的数字（年份、数量、价格）保留。
       if (!/[A-Za-z]/.test(core) && !hasLetter) return false;
       if (POS_TOKENS.has(core.toLowerCase())) return false;
@@ -155,15 +140,17 @@ export function cleanLine(raw: string): string {
 
 function isUsefulLine(cleaned: string): boolean {
   if (!cleaned) return false;
-  const words = cleaned.split(/\s+/).filter((word) => /[A-Za-z]{2}/.test(word));
+  const words = cleaned.split(/\s+/).filter((word) => /[A-Za-z]/.test(word));
   if (!words.length) return false;
-  if (HEADER_RE.test(cleaned) && words.length <= 4) return false;
+  if (HEADER_RE.test(cleaned) && words.length <= 2) return false;
   return true;
 }
 
+const SHORT_CAPS = new Set(['ok', 'tv', 'us', 'uk', 'id', 'pe', 'am', 'pm', 'no', 'mr', 'dr', 'ms']);
+
 /**
- * OCR 会把音标和中文误认成 "ERER"、"BH"、"Vv." 这类字母垃圾。
- * 短句里出现这种词，基本可以判定是词汇表条目而不是正文。
+ * OCR 会把音标和中文误认成 "ERER"、"BH" 这类字母垃圾。
+ * 判定放宽，避免把 "My"、"OK"、"I" 这类正常短词当噪声丢掉。
  */
 export function looksLikeNoise(line: string): boolean {
   const tokens = line.split(/\s+/).filter(Boolean);
@@ -171,38 +158,178 @@ export function looksLikeNoise(line: string): boolean {
   const suspicious = words.filter((token) => {
     const core = token.replace(/^[^A-Za-z]+|[^A-Za-z]+$/g, '');
     if (!core) return false;
-    if (/^[A-Z]{2,}$/.test(core)) return true;
-    if (/^[A-Z][a-z]$/.test(core)) return true;
+    if (/^[A-Z]{3,}$/.test(core)) return true;
+    if (/^[A-Z]{2}$/.test(core) && !SHORT_CAPS.has(core.toLowerCase())) return true;
     if (/[a-z][A-Z]/.test(core)) return true;
     return false;
   });
 
   if (suspicious.length >= 2) return true;
-  if (words.length <= 4 && suspicious.length > 0) return true;
+  if (words.length <= 2 && suspicious.length > 0) return true;
   return false;
 }
 
-/** 把 OCR 的整页文字切成干净段落。 */
-function paragraphsFromText(text: string): string[] {
-  const chunks = text.split(/\n\s*\n/);
-  const paragraphs: string[] = [];
-  let last = '';
+function prepareLine(raw: string): string | null {
+  const cleaned = cleanLine(raw);
+  if (!isUsefulLine(cleaned)) return null;
+  if (!looksLikeNoise(cleaned)) return cleaned;
 
-  for (const chunk of chunks) {
-    const lines: string[] = [];
-    let previous = '';
-    for (const raw of chunk.split('\n')) {
-      const cleaned = cleanLine(raw);
-      if (!isUsefulLine(cleaned)) continue;
-      if (cleaned === previous) continue;
-      lines.push(cleaned);
-      previous = cleaned;
+  // 单词表条目常被认成 "adventure Big; ERER"，保留开头那个正常单词。
+  const first = cleaned.split(/\s+/)[0] ?? '';
+  if (/^[A-Za-z][a-z'’-]{2,}$/.test(first)) return first;
+  return null;
+}
+
+interface OcrLine {
+  text: string;
+  x0: number;
+  x1: number;
+  y0: number;
+  y1: number;
+}
+
+const TILE_HEIGHT = 1500;
+const TILE_OVERLAP = 160;
+
+function isDuplicate(lines: OcrLine[], text: string, y0: number): boolean {
+  return lines.some((line) => line.text === text && Math.abs(line.y0 - y0) < 14);
+}
+
+async function recognizeLines(
+  worker: Tesseract.Worker,
+  canvas: HTMLCanvasElement,
+  onTile: (done: number, total: number) => void,
+): Promise<{ lines: OcrLine[]; confidence: number }> {
+  const { width, height } = canvas;
+  const tiles: { y: number; h: number }[] = [];
+
+  if (height <= TILE_HEIGHT + 200) {
+    tiles.push({ y: 0, h: height });
+  } else {
+    for (let y = 0; y < height; y += TILE_HEIGHT - TILE_OVERLAP) {
+      tiles.push({ y, h: Math.min(TILE_HEIGHT, height - y) });
+      if (y + TILE_HEIGHT >= height) break;
     }
-    const joined = joinLines(lines);
-    if (!joined || joined === last) continue;
-    paragraphs.push(joined);
-    last = joined;
   }
+
+  const lines: OcrLine[] = [];
+  let confidenceSum = 0;
+  let confidenceCount = 0;
+
+  for (let index = 0; index < tiles.length; index += 1) {
+    const tile = tiles[index];
+    const tileCanvas = document.createElement('canvas');
+    tileCanvas.width = width;
+    tileCanvas.height = tile.h;
+    const context = tileCanvas.getContext('2d');
+    if (!context) throw new Error('浏览器不支持图片处理');
+    context.drawImage(canvas, 0, tile.y, width, tile.h, 0, 0, width, tile.h);
+
+    const { data } = await worker.recognize(tileCanvas, {}, { blocks: true, text: false });
+    if (typeof data.confidence === 'number') {
+      confidenceSum += data.confidence;
+      confidenceCount += 1;
+    }
+
+    // 除了第一块，重叠区上沿的行交给上一块，避免重复或截断。
+    const skipTop = index > 0 ? tile.y + TILE_OVERLAP * 0.55 : -Infinity;
+
+    for (const block of data.blocks ?? []) {
+      for (const paragraph of block.paragraphs ?? []) {
+        for (const line of paragraph.lines ?? []) {
+          const y0 = line.bbox.y0 + tile.y;
+          if (y0 < skipTop) continue;
+
+          const text = prepareLine(line.text);
+          if (!text) continue;
+          if (isDuplicate(lines, text, y0)) continue;
+
+          lines.push({
+            text,
+            x0: line.bbox.x0,
+            x1: line.bbox.x1,
+            y0,
+            y1: line.bbox.y1 + tile.y,
+          });
+        }
+      }
+    }
+
+    onTile(index + 1, tiles.length);
+  }
+
+  return {
+    lines,
+    confidence: confidenceCount ? confidenceSum / confidenceCount : 0,
+  };
+}
+
+/**
+ * 两端对齐的正文里，词距过大时 Tesseract 会把同一行拆成两块。
+ * 基线几乎相同的块合并回一行，避免一个单词被拆到单独一行。
+ */
+function mergeSameBaseline(lines: OcrLine[]): OcrLine[] {
+  const sorted = [...lines].sort((a, b) => a.y0 - b.y0 || a.x0 - b.x0);
+  const merged: OcrLine[] = [];
+
+  for (const line of sorted) {
+    const previous = merged[merged.length - 1];
+    if (previous && Math.abs(line.y0 - previous.y0) < 14) {
+      previous.text = `${previous.text} ${line.text}`.trim();
+      previous.x1 = Math.max(previous.x1, line.x1);
+      previous.y1 = Math.max(previous.y1, line.y1);
+    } else {
+      merged.push({ ...line });
+    }
+  }
+
+  return merged;
+}
+
+function groupParagraphs(lines: OcrLine[]): OcrLine[][] {
+  const sorted = [...lines].sort((a, b) => a.y0 - b.y0 || a.x0 - b.x0);
+
+  const heights = sorted
+    .map((line) => line.y1 - line.y0)
+    .filter((height) => height > 4)
+    .sort((a, b) => a - b);
+  const medianHeight = heights[Math.floor(heights.length / 2)] ?? 20;
+
+  const gaps: number[] = [];
+  for (let i = 1; i < sorted.length; i += 1) {
+    const gap = sorted[i].y0 - sorted[i - 1].y1;
+    if (gap >= -2) gaps.push(Math.max(0, gap));
+  }
+  gaps.sort((a, b) => a - b);
+  const medianGap = gaps.length ? gaps[Math.floor((gaps.length - 1) / 2)] : medianHeight * 0.6;
+  const threshold = gaps.length ? Math.max(10, medianGap * 1.3) : medianHeight * 1.5;
+
+  const paragraphs: OcrLine[][] = [];
+  let current: OcrLine[] = [];
+  let previousBottom: number | null = null;
+
+  for (const line of sorted) {
+    const wordCount = line.text.split(/\s+/).filter((word) => /[A-Za-z]/.test(word)).length;
+
+    // 只有一个单词的行（单词表、标题词）单独占一行，不并进段落。
+    if (wordCount <= 1) {
+      if (current.length) {
+        paragraphs.push(current);
+        current = [];
+      }
+      paragraphs.push([line]);
+      previousBottom = line.y1;
+      continue;
+    }
+
+    if (previousBottom !== null && line.y0 - previousBottom > threshold && current.length) {
+      paragraphs.push(current);
+      current = [];
+    }
+    current.push(line);
+    previousBottom = line.y1;
+  }
+  if (current.length) paragraphs.push(current);
 
   return paragraphs;
 }
@@ -252,99 +379,96 @@ export function splitSentences(text: string): string[] {
   const tail = normalized.slice(start).trim();
   if (tail) result.push(tail);
 
-  return result.filter((sentence) => /[A-Za-z]{2}/.test(sentence));
+  return result.filter((sentence) => /[A-Za-z]/.test(sentence));
 }
 
 function renumber(sentences: Sentence[]): Sentence[] {
   return sentences.map((sentence, index) => ({ ...sentence, id: `s${index + 1}` }));
 }
 
-function buildFromPage(page: Tesseract.Page): { sentences: Sentence[]; rawText: string } {
-  const lines: { text: string; y0: number; y1: number }[] = [];
+function sentenceText(segments: LineSegment[]): string {
+  return segments
+    .map((segment) => segment.text)
+    .join(' ')
+    .replace(/\s+([,.!?;:])/g, '$1')
+    .trim();
+}
 
-  for (const block of page.blocks ?? []) {
-    for (const paragraph of block.paragraphs ?? []) {
-      for (const line of paragraph.lines ?? []) {
-        const cleaned = cleanLine(line.text);
-        if (!isUsefulLine(cleaned)) continue;
+/** 按「行」还原句子：一行没写完就接下一行，句号出现才收句，同时保留每行的位置。 */
+function sentencesFromParagraphs(paragraphs: OcrLine[][]): Sentence[] {
+  const sentences: Sentence[] = [];
 
-        if (looksLikeNoise(cleaned)) {
-          // 单词表条目常被认成 "adventure Big; ERER"，保留开头那个正常单词。
-          const first = cleaned.split(/\s+/)[0] ?? '';
-          if (/^[A-Za-z][a-z'’-]{2,}$/.test(first)) {
-            lines.push({ text: first, y0: line.bbox.y0, y1: line.bbox.y1 });
-          }
-          continue;
-        }
+  paragraphs.forEach((lines, para) => {
+    let current: Sentence | null = null;
 
-        lines.push({ text: cleaned, y0: line.bbox.y0, y1: line.bbox.y1 });
+    const flush = () => {
+      if (!current) return;
+      const segments = current.segments ?? [];
+      const en = sentenceText(segments);
+      if (/[A-Za-z0-9]/.test(en)) {
+        sentences.push({ ...current, en });
       }
-    }
-  }
-
-  lines.sort((a, b) => a.y0 - b.y0);
-
-  let paragraphs: string[];
-
-  if (lines.length > 0) {
-    const heights = lines
-      .map((line) => line.y1 - line.y0)
-      .filter((height) => height > 4)
-      .sort((a, b) => a - b);
-    const medianHeight = heights[Math.floor(heights.length / 2)] ?? 20;
-
-    const gaps: number[] = [];
-    for (let i = 1; i < lines.length; i += 1) {
-      const gap = lines[i].y0 - lines[i - 1].y1;
-      if (gap >= 0) gaps.push(gap);
-    }
-    gaps.sort((a, b) => a - b);
-    const medianGap =
-      gaps.length > 0 ? gaps[Math.floor((gaps.length - 1) / 2)] : medianHeight * 0.6;
-    // 段落间距通常比行距大一点，用中位行距的 1.3 倍做分界。
-    const threshold = gaps.length ? Math.max(10, medianGap * 1.3) : medianHeight * 1.5;
-
-    paragraphs = [];
-    let current: string[] = [];
-    let previousBottom: number | null = null;
+      current = null;
+    };
 
     for (const line of lines) {
-      const wordCount = line.text.split(/\s+/).filter((word) => /[A-Za-z]/.test(word)).length;
+      const parts = splitSentences(line.text);
+      if (!parts.length) continue;
 
-      // 只有一个单词的行（单词表、标题词）单独占一行，不并进段落。
-      if (wordCount === 1) {
-        if (current.length) {
-          paragraphs.push(joinLines(current));
-          current = [];
+      // 一行里可能同时结束上一句、开始下一句。按字符比例估算每个片段在行内的 x，
+      // 否则新句子的第一个词会被放回行首，看起来像单独一行。
+      const totalChars = parts.reduce((sum, part) => sum + part.length, 0) + parts.length - 1;
+      let consumed = 0;
+
+      for (const part of parts) {
+        if (!current) {
+          current = { id: '', en: '', zh: '', para, segments: [] };
         }
-        paragraphs.push(line.text);
-        previousBottom = line.y1;
-        continue;
-      }
+        const ratio = totalChars > 0 ? consumed / totalChars : 0;
+        const x = line.x0 + (line.x1 - line.x0) * ratio;
+        const segments = current.segments ?? [];
+        const previous = segments[segments.length - 1];
 
-      if (previousBottom !== null && line.y0 - previousBottom > threshold && current.length) {
-        paragraphs.push(joinLines(current));
-        current = [];
-      }
-      current.push(line.text);
-      previousBottom = line.y1;
-    }
-    if (current.length) paragraphs.push(joinLines(current));
-  } else {
-    paragraphs = paragraphsFromText(page.text);
-  }
+        if (previous && /-$/.test(previous.text) && /^[a-z]/.test(part)) {
+          previous.text = previous.text.slice(0, -1) + part;
+        } else {
+          segments.push({ text: part, x, y: line.y0 });
+        }
 
-  const sentences: Sentence[] = [];
-  paragraphs.forEach((text, para) => {
-    for (const part of splitSentences(text)) {
-      sentences.push({ id: '', en: part, zh: '', para });
+        consumed += part.length + 1;
+        if (/[.!?…]["'”’)\]]*$/.test(part)) flush();
+      }
     }
+
+    flush();
   });
 
-  return {
-    sentences: renumber(sentences),
-    rawText: paragraphs.join('\n\n'),
-  };
+  return sentences;
+}
+
+/** 没有坐标信息时的兜底：按整页文本切段。 */
+function paragraphsFromText(text: string): string[] {
+  const chunks = text.split(/\n\s*\n/);
+  const paragraphs: string[] = [];
+  let last = '';
+
+  for (const chunk of chunks) {
+    const lines: string[] = [];
+    let previous = '';
+    for (const raw of chunk.split('\n')) {
+      const cleaned = cleanLine(raw);
+      if (!isUsefulLine(cleaned)) continue;
+      if (cleaned === previous) continue;
+      lines.push(cleaned);
+      previous = cleaned;
+    }
+    const joined = lines.join(' ').trim();
+    if (!joined || joined === last) continue;
+    paragraphs.push(joined);
+    last = joined;
+  }
+
+  return paragraphs;
 }
 
 export async function recognizeImage(
@@ -363,11 +487,30 @@ export async function recognizeImage(
   };
 
   const worker = await getWorker();
-  const { data } = await worker.recognize(canvas, {}, { blocks: true, text: true });
+  const { lines, confidence } = await recognizeLines(worker, canvas, (done, total) => {
+    onProgress({
+      stage: 'recognize',
+      progress: 0.35 + (done / Math.max(1, total)) * 0.55,
+      label: `识别文字 ${done}/${total}`,
+    });
+  });
 
   onProgress({ stage: 'rebuild', progress: 0.94, label: '还原段落与句子' });
 
-  const { sentences, rawText } = buildFromPage(data);
+  let sentences: Sentence[];
+  let rawText: string;
+
+  if (lines.length > 0) {
+    const paragraphs = groupParagraphs(mergeSameBaseline(lines));
+    sentences = sentencesFromParagraphs(paragraphs);
+    rawText = paragraphs.map((paragraph) => paragraph.map((line) => line.text).join(' ')).join('\n\n');
+  } else {
+    const paragraphs = paragraphsFromText((await worker.recognize(canvas, {}, { text: true })).data.text);
+    sentences = paragraphs.flatMap((text, para) =>
+      splitSentences(text).map((part) => ({ id: '', en: part, zh: '', para })),
+    );
+    rawText = paragraphs.join('\n\n');
+  }
 
   if (sentences.length === 0) {
     throw new Error('没有识别出英文文字，换一张更清晰、更正对的图片试试');
@@ -376,8 +519,8 @@ export async function recognizeImage(
   onProgress({ stage: 'rebuild', progress: 1, label: '完成' });
 
   return {
-    sentences,
-    confidence: typeof data.confidence === 'number' ? data.confidence : 0,
+    sentences: renumber(sentences),
+    confidence,
     rawText,
   };
 }

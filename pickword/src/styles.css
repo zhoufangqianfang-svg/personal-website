@@ -768,6 +768,39 @@ button {
   color: var(--text);
 }
 
+.sentence-lines {
+  display: block;
+}
+
+.line {
+  display: block;
+  margin: 0;
+  padding: 1px 2px;
+  font-family: var(--font-read);
+  font-size: 20px;
+  line-height: 1.9;
+  letter-spacing: 0.002em;
+  color: var(--text);
+}
+
+.line.sentence {
+  border-radius: 5px;
+  transition: background 0.15s, box-shadow 0.15s;
+}
+
+.para-word .line {
+  font-weight: 600;
+  line-height: 1.7;
+}
+
+.trans-wrap {
+  margin-top: 2px;
+}
+
+.trans-wrap .trans {
+  margin-top: 4px;
+}
+
 .sentence {
   padding: 1px 2px;
   margin: 0 -2px;
@@ -1551,6 +1584,11 @@ button {
   }
 
   .para-text {
+    font-size: 18px;
+    line-height: 1.95;
+  }
+
+  .line {
     font-size: 18px;
     line-height: 1.95;
   }

@@ -150,7 +150,7 @@ export default function App() {
   const warnNoVoice = useCallback(() => {
     if (noVoiceWarnedRef.current) return;
     noVoiceWarnedRef.current = true;
-    notify('这台设备没有可用的朗读语音，第二版会接入云端朗读');
+    notify('这台设备没有可用的朗读语音');
   }, [notify]);
 
   const cloudReady = serverConfig?.ttsConfigured === true;
